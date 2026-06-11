@@ -234,11 +234,21 @@ make fetch-details LIMIT=10
 - Синтаксис: `python main.py analytics rebuild keywords`
 - Аргументы:
   - `--group Python` — пересчитать только одну группу.
-- Что делает: агрегирует `payload.key_skills` из `vacancy_details`.
+- Что делает: агрегирует объединённый skill set из `payload.key_skills`, `payload.section_skills.requirements`, `payload.section_skills.responsibilities`, `payload.section_skills.conditions`.
 - Что пишет:
   - PostgreSQL: `analytics_keywords`.
   - stdout: логи rebuild.
 - Когда использовать: после новых parsed vacancies.
+
+## `python main.py backfill section-skills`
+
+- Назначение: пересчитать `section_skills` для уже сохранённых `vacancy_details` без повторного web fetch.
+- Синтаксис: `python main.py backfill section-skills`
+- Аргументы:
+  - `--limit 100`
+  - `--keyword-group Python`
+- Что делает: читает payload из PostgreSQL, пересчитывает `section_skills`, при изменении обновляет `vacancy_details.payload` и `vacancy_details_meta.content_hash`.
+- Когда использовать: после изменения логики `section_skills`, перед `analytics rebuild keywords`.
 
 ## `python main.py analytics rebuild queue_status`
 
@@ -427,7 +437,7 @@ make fetch-details LIMIT=10
 - `vacancy_details_meta` — метаданные парсинга и качества.
 - `parser_runs` — метрики запусков `fetch-details`.
 - `parser_run_items` — per-vacancy trace конкретного batch run.
-- `analytics_keywords` — частотность parsed `key_skills` внутри `keyword_group`.
+- `analytics_keywords` — частотность объединённого skill vocabulary (`key_skills` + `section_skills.*`) внутри `keyword_group`.
 - `analytics_queue_status` — агрегаты очереди по статусам.
 
 # Google Sheets sync
@@ -442,6 +452,7 @@ make fetch-details LIMIT=10
 - `keyword_group` — верхний ключ, например `Python`.
 - `search_term` — конкретный term для HH search, например `Python developer`.
 - `analytics_keywords` считает skills отдельно внутри каждого `keyword_group`.
+- Одна вакансия внутри одной группы даёт конкретный skill максимум один раз, даже если он встречается и в `key_skills`, и в нескольких `section_skills`.
 - Частотность skills считается по уникальным `vacancy_id` внутри `keyword_group`, независимо от количества `search_term`, по которым вакансия была найдена.
 - Для `keywords` в Google Sheets создаются отдельные tabs по группам, например `keywords_python`, `keywords_cpp`, `keywords_rust`.
 - `section_skills` — отдельное поле в payload; это whitelist extraction по секциям `requirements`, `responsibilities`, `conditions` на основе `analytics_keywords` из PostgreSQL, не замена `key_skills`.

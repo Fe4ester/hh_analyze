@@ -4,7 +4,7 @@ import argparse
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import uuid4, UUID
 
 from analytics.cli import handle_analytics_export_csv, handle_analytics_preview, handle_analytics_rebuild, handle_analytics_sync_google_sheets
 from config import Settings
@@ -22,6 +22,7 @@ from db import (
     get_vacancy_details_payload,
     init_db,
     insert_parser_run_item,
+    list_vacancy_details_payloads,
     mark_blocked,
     mark_done,
     mark_failed,
@@ -32,6 +33,7 @@ from db import (
     requeue_stale_processing,
     reset_queue_record,
     reset_queue_record_for_rerun,
+    update_vacancy_details_payload_and_content_hash,
     upsert_vacancy_details,
     upsert_vacancy_details_meta,
     vacancy_details_exists,
@@ -42,6 +44,7 @@ from hh_api import HHVacancySearchClient
 from html_client import HHHtmlClient
 from logger import configure_logging, log_event
 from maintenance import handle_dump_postgres, handle_restore_postgres, handle_system_summary
+from parser.section_skills import compute_payload_canonical_content_hash, recompute_section_skills_for_payload
 from parser.vacancy_parser import HHVacancyParser
 from rate_limiter import RateLimiter
 from run_stats import HHRunStats
@@ -152,6 +155,57 @@ def handle_collect_plan(settings: Settings, date_from: str, date_to: str) -> Non
             ensure_ascii=False,
             indent=2,
         )
+    )
+
+
+def handle_backfill_section_skills(settings: Settings, limit: int | None, keyword_group: str | None) -> None:
+    whitelist = get_analytics_keywords_whitelist(settings)
+    rows = list_vacancy_details_payloads(settings, limit=limit, keyword_group=keyword_group)
+    log_event(
+        "backfill_section_skills_started",
+        status="start",
+        backfill_type="section-skills",
+        count=len(rows),
+        limit_value=limit,
+        keyword_group=keyword_group,
+    )
+    if not whitelist:
+        log_event(
+            "backfill_section_skills_done",
+            status="ok",
+            backfill_type="section-skills",
+            count=len(rows),
+            updated_count=0,
+            limit_value=limit,
+            keyword_group=keyword_group,
+        )
+        return
+    updated_count = 0
+    for vacancy_id, payload in rows:
+        new_payload, changed = recompute_section_skills_for_payload(payload, whitelist)
+        if not changed:
+            continue
+        content_hash = compute_payload_canonical_content_hash(new_payload)
+        parse_meta = new_payload.get("parse_meta")
+        if isinstance(parse_meta, dict):
+            parse_meta["content_hash"] = content_hash
+        update_vacancy_details_payload_and_content_hash(settings, vacancy_id, new_payload, content_hash)
+        updated_count += 1
+        log_event(
+            "backfill_section_skills_item_updated",
+            vacancy_id=vacancy_id,
+            status="ok",
+            content_hash=content_hash,
+            keyword_group=keyword_group,
+        )
+    log_event(
+        "backfill_section_skills_done",
+        status="ok",
+        backfill_type="section-skills",
+        count=len(rows),
+        updated_count=updated_count,
+        limit_value=limit,
+        keyword_group=keyword_group,
     )
 
 
@@ -630,6 +684,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_reparse.add_argument("--html-file", required=True)
     p_reparse.add_argument("--vacancy-id", required=True)
 
+    p_backfill = sub.add_parser("backfill", help="Backfill stored PostgreSQL payloads", description="Rewrite stored payload fields without web fetch")
+    backfill_sub = p_backfill.add_subparsers(dest="backfill_command", required=True)
+    p_backfill_section_skills = backfill_sub.add_parser("section-skills", help="Recompute section_skills in stored payloads", description="Recompute section_skills for existing vacancy_details payloads")
+    p_backfill_section_skills.add_argument("--limit", type=int, default=None)
+    p_backfill_section_skills.add_argument("--keyword-group")
+
     p_parser_run = sub.add_parser("parser-run", help="Parser run trace commands", description="Inspect persisted parser run trace")
     parser_run_sub = p_parser_run.add_subparsers(dest="parser_run_command", required=True)
     p_parser_run_show = parser_run_sub.add_parser("show", help="Show one parser run trace", description="Print parser_runs header and parser_run_items as JSON")
@@ -703,6 +763,8 @@ def main() -> None:
         handle_run(settings, args.date_from, args.date_to, args.limit)
     elif args.command == "reparse-local":
         handle_reparse_local(settings, args.html_file, args.vacancy_id)
+    elif args.command == "backfill" and args.backfill_command == "section-skills":
+        handle_backfill_section_skills(settings, args.limit, args.keyword_group)
     elif args.command == "parser-run" and args.parser_run_command == "show":
         handle_parser_run_show(settings, args.run_id)
     elif args.command == "parser-run" and args.parser_run_command == "replay":

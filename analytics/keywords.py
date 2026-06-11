@@ -30,18 +30,32 @@ class KeywordsAnalytics:
                 cur.execute(
                     """
                     INSERT INTO tmp_analytics_keywords (keyword_group, keyword, count)
-                    SELECT groups.keyword_group, skill AS keyword, COUNT(*)::INTEGER AS count
+                    SELECT grouped.keyword_group, grouped.keyword, COUNT(*)::INTEGER AS count
                     FROM (
-                        SELECT DISTINCT vacancy_id, keyword_group
-                        FROM vacancy_keywords
-                    ) groups
-                    JOIN vacancy_details vd ON vd.vacancy_id = groups.vacancy_id
-                    CROSS JOIN LATERAL jsonb_array_elements_text(vd.payload->'key_skills') AS skill
-                    WHERE jsonb_typeof(vd.payload->'key_skills') = 'array'
-                      AND skill IS NOT NULL
-                      AND btrim(skill) <> ''
-                    GROUP BY groups.keyword_group, skill
-                    ORDER BY groups.keyword_group ASC, count DESC, keyword ASC
+                        SELECT DISTINCT groups.vacancy_id, groups.keyword_group, skills.keyword
+                        FROM (
+                            SELECT DISTINCT vacancy_id, keyword_group
+                            FROM vacancy_keywords
+                        ) groups
+                        JOIN vacancy_details vd ON vd.vacancy_id = groups.vacancy_id
+                        JOIN LATERAL (
+                            SELECT jsonb_array_elements_text(vd.payload->'key_skills') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'key_skills') = 'array'
+                            UNION ALL
+                            SELECT jsonb_array_elements_text(vd.payload->'section_skills'->'requirements') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'section_skills'->'requirements') = 'array'
+                            UNION ALL
+                            SELECT jsonb_array_elements_text(vd.payload->'section_skills'->'responsibilities') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'section_skills'->'responsibilities') = 'array'
+                            UNION ALL
+                            SELECT jsonb_array_elements_text(vd.payload->'section_skills'->'conditions') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'section_skills'->'conditions') = 'array'
+                        ) skills ON TRUE
+                        WHERE skills.keyword IS NOT NULL
+                          AND btrim(skills.keyword) <> ''
+                    ) grouped
+                    GROUP BY grouped.keyword_group, grouped.keyword
+                    ORDER BY grouped.keyword_group ASC, count DESC, keyword ASC
                     """
                 )
                 cur.execute("TRUNCATE analytics_keywords")
@@ -49,19 +63,33 @@ class KeywordsAnalytics:
                 cur.execute(
                     """
                     INSERT INTO tmp_analytics_keywords (keyword_group, keyword, count)
-                    SELECT groups.keyword_group, skill AS keyword, COUNT(*)::INTEGER AS count
+                    SELECT grouped.keyword_group, grouped.keyword, COUNT(*)::INTEGER AS count
                     FROM (
-                        SELECT DISTINCT vacancy_id, keyword_group
-                        FROM vacancy_keywords
-                        WHERE keyword_group = %s
-                    ) groups
-                    JOIN vacancy_details vd ON vd.vacancy_id = groups.vacancy_id
-                    CROSS JOIN LATERAL jsonb_array_elements_text(vd.payload->'key_skills') AS skill
-                    WHERE jsonb_typeof(vd.payload->'key_skills') = 'array'
-                      AND skill IS NOT NULL
-                      AND btrim(skill) <> ''
-                    GROUP BY groups.keyword_group, skill
-                    ORDER BY groups.keyword_group ASC, count DESC, keyword ASC
+                        SELECT DISTINCT groups.vacancy_id, groups.keyword_group, skills.keyword
+                        FROM (
+                            SELECT DISTINCT vacancy_id, keyword_group
+                            FROM vacancy_keywords
+                            WHERE keyword_group = %s
+                        ) groups
+                        JOIN vacancy_details vd ON vd.vacancy_id = groups.vacancy_id
+                        JOIN LATERAL (
+                            SELECT jsonb_array_elements_text(vd.payload->'key_skills') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'key_skills') = 'array'
+                            UNION ALL
+                            SELECT jsonb_array_elements_text(vd.payload->'section_skills'->'requirements') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'section_skills'->'requirements') = 'array'
+                            UNION ALL
+                            SELECT jsonb_array_elements_text(vd.payload->'section_skills'->'responsibilities') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'section_skills'->'responsibilities') = 'array'
+                            UNION ALL
+                            SELECT jsonb_array_elements_text(vd.payload->'section_skills'->'conditions') AS keyword
+                            WHERE jsonb_typeof(vd.payload->'section_skills'->'conditions') = 'array'
+                        ) skills ON TRUE
+                        WHERE skills.keyword IS NOT NULL
+                          AND btrim(skills.keyword) <> ''
+                    ) grouped
+                    GROUP BY grouped.keyword_group, grouped.keyword
+                    ORDER BY grouped.keyword_group ASC, count DESC, keyword ASC
                     """,
                     (keyword_group,),
                 )

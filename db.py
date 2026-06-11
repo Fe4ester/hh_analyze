@@ -496,3 +496,59 @@ def get_analytics_keywords_whitelist(settings: Settings, keyword_group: str | No
                 cur.execute("SELECT DISTINCT keyword FROM analytics_keywords WHERE keyword_group = %s ORDER BY keyword", (keyword_group,))
             rows = cur.fetchall()
     return [row[0] for row in rows if row[0]]
+
+
+def list_vacancy_details_payloads(settings: Settings, limit: int | None = None, keyword_group: str | None = None) -> list[tuple[str, dict]]:
+    with get_connection(settings) as conn:
+        with conn.cursor() as cur:
+            if keyword_group is None:
+                if limit is None:
+                    cur.execute("SELECT vacancy_id, payload FROM vacancy_details ORDER BY updated_at, vacancy_id")
+                else:
+                    cur.execute("SELECT vacancy_id, payload FROM vacancy_details ORDER BY updated_at, vacancy_id LIMIT %s", (limit,))
+            else:
+                if limit is None:
+                    cur.execute(
+                        """
+                        SELECT vd.vacancy_id, vd.payload
+                        FROM vacancy_details vd
+                        JOIN (
+                            SELECT DISTINCT vacancy_id
+                            FROM vacancy_keywords
+                            WHERE keyword_group = %s
+                        ) vk ON vk.vacancy_id = vd.vacancy_id
+                        ORDER BY vd.updated_at, vd.vacancy_id
+                        """,
+                        (keyword_group,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT vd.vacancy_id, vd.payload
+                        FROM vacancy_details vd
+                        JOIN (
+                            SELECT DISTINCT vacancy_id
+                            FROM vacancy_keywords
+                            WHERE keyword_group = %s
+                        ) vk ON vk.vacancy_id = vd.vacancy_id
+                        ORDER BY vd.updated_at, vd.vacancy_id
+                        LIMIT %s
+                        """,
+                        (keyword_group, limit),
+                    )
+            rows = cur.fetchall()
+    return [(row[0], row[1]) for row in rows]
+
+
+def update_vacancy_details_payload_and_content_hash(settings: Settings, vacancy_id: str, payload: dict, content_hash: str) -> None:
+    with get_connection(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE vacancy_details SET payload=%s::jsonb, updated_at=NOW() WHERE vacancy_id=%s",
+                (json.dumps(payload, ensure_ascii=False), vacancy_id),
+            )
+            cur.execute(
+                "UPDATE vacancy_details_meta SET content_hash=%s, updated_at=NOW() WHERE vacancy_id=%s",
+                (content_hash, vacancy_id),
+            )
+        conn.commit()
